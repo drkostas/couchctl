@@ -76,6 +76,8 @@ Proof is `couchctl key tv-a KEY_HOME` printing `KEY_HOME sent` and the home scre
 ```bash
 couchctl state                     # on, off or unknown for every device
 couchctl state --maybe-away        # on a machine that may not be on the screens' network
+couchctl state --via 192.0.2.1:80  # unknown for every device unless the router answers on its web port
+couchctl state --host 192.0.2.10 --json   # one Samsung set by address, no config file, null for unknown
 couchctl on tv-a                   # wake-on-LAN to the configured mac
 couchctl off tv-a                  # KEY_POWER on samsung, KEYCODE_POWER on androidtv
 couchctl key tv-a KEY_VOLUP        # samsung key names
@@ -199,7 +201,7 @@ Android TV projectors and boxes. State means "adb answers", which couchctl tests
 
 | Symptom | Cause | Check | Fix |
 |---|---|---|---|
-| Every screen reads off while people are watching | This machine is on another network or subnet, so it has no route | Can this machine reach the router of the screens' network | Run couchctl from a host on that network, or use `couchctl state --maybe-away`, which prints unknown |
+| Every screen reads off while people are watching | This machine is on another network or subnet, so it has no route | Can this machine reach the router of the screens' network | Run couchctl from a host on that network, or use `couchctl state --maybe-away`, which prints unknown, or `--via HOST:PORT` with the router's web port, which prints unknown only when the router does not answer either |
 | An adb device reads on while it is off | adb goes through a forwarded port, whose local end accepts any connection | `couchctl state` (it uses `adb shell echo ok`) | Never judge an adb device by a TCP connect |
 | `adb devices` shows a forwarded device as `offline` | Usually the device is in standby, not a broken route | `lsof -i :<local port>` shows the forward still listening | Wait for the device to wake. Restart the forward only if nothing listens |
 | `couchctl on` prints success and the set stays dark | "Power On with Mobile" is off, wrong `mac`, or the packet cannot reach the set's segment | `couchctl info` while on, compare `wifiMac` with the config | Enable the setting, copy `wifiMac`, send from a host on the same network |
