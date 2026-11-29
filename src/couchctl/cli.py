@@ -11,9 +11,9 @@ import tempfile
 from pathlib import Path
 import urllib.request
 
-from . import __version__, androidtv, hue, keyboard, power, redirect, samsung, sideload
+from . import __version__, androidtv, hue, keyboard, power, receivers, redirect, samsung, sideload
 from . import tokens as token_store
-from .config import SCREENS, Config, default_path, load
+from .config import SCREENS, Config, Device, default_path, load
 
 
 def _say(*parts) -> None:
@@ -40,6 +40,39 @@ def cmd_info(cfg, args) -> int:
     said = samsung.info(dev)
     print(json.dumps(said, indent=2) if said else f"{dev.name} is not answering")
     return 0 if said else 1
+
+
+_WORD = {True: "yes", False: "no", None: "unknown"}
+
+
+def _receivers_line(name: str, got: dict) -> str:
+    return f"{name}: " + ", ".join(f"{kind} {_WORD[got[kind]]}" for kind in receivers.KINDS)
+
+
+def _receivers_of(dev, args) -> dict:
+    return receivers.receivers(dev, cast_port=args.cast_port, dlna_port=args.dlna_port,
+                               airplay_port=args.airplay_port)
+
+
+def cmd_receivers(cfg, args) -> int:
+    """Which ways each Samsung set can take a video sent to it. Reads only, and wakes nothing."""
+    if cfg is None:      # --host, which needs no config
+        dev = Device(name=args.host, kind="samsung", host=args.host, api_port=args.api_port)
+        devices = [dev]
+    else:
+        devices = _targets(cfg, args.devices)
+    out = {}
+    for dev in devices:
+        if dev.kind != "samsung":
+            print(f"{dev.name}: receivers are read for samsung sets only", file=sys.stderr)
+            continue
+        out[dev.name] = _receivers_of(dev, args)
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        for name, got in out.items():
+            print(_receivers_line(name, got))
+    return 0
 
 
 def cmd_pair(cfg, args) -> int:
@@ -270,6 +303,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("device")
     s.set_defaults(fn=cmd_info)
 
+    s = sub.add_parser("receivers", help="which ways a samsung set can take a video sent to it: Cast, DLNA and AirPlay "
+                                         "(yes, no, or unknown for a set that is not answering)")
+    s.add_argument("devices", nargs="*")
+    s.add_argument("--host", help="read the set at this address, with no config file")
+    s.add_argument("--json", action="store_true", help="print the answers as JSON, with null for unknown")
+    s.add_argument("--api-port", type=int, default=8001, help="the set's own API port, which must answer first")
+    s.add_argument("--cast-port", type=int, default=receivers.CAST_PORT)
+    s.add_argument("--dlna-port", type=int, default=receivers.DLNA_PORT)
+    s.add_argument("--airplay-port", type=int, default=receivers.AIRPLAY_PORT)
+    s.set_defaults(fn=cmd_receivers)
+
     s = sub.add_parser("pair", help="get a remote-control token from a samsung set, or a key from a hue bridge")
     s.add_argument("device")
     s.add_argument("--again", action="store_true", help="forget the held token first")
@@ -370,6 +414,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "skill":
         print(f"installed {install_skill(args.dir)}")
         return 0
+    if args.cmd == "receivers" and args.host:
+        if args.devices:
+            print("receivers: name devices or give --host, not both", file=sys.stderr)
+            return 2
+        return cmd_receivers(None, args)
     if args.cmd == "hue" and args.action == "discover":
         return cmd_hue(None, args)
     path = args.config or default_path()
