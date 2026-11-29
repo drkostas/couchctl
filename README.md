@@ -40,6 +40,7 @@ Give each television a fixed address in your router, so the config stays correct
 
 ```bash
 couchctl state                    # on, off or unknown, for every device
+couchctl state --host 192.0.2.10 --via 192.0.2.1:80 --json   # one set by address, no config file
 couchctl pair living-room         # once per Samsung set, then choose Allow on the TV
 couchctl off living-room
 couchctl on living-room           # wake-on-LAN
@@ -176,7 +177,7 @@ The skill gives Claude the whole procedure for taking control of a household's s
 
 ## Limits
 
-- couchctl must be on the same network as the screens. From another network every device reads as off, so use `couchctl state --maybe-away` on a laptop that moves between networks.
+- couchctl must be on the same network as the screens. From another network every device reads as off, so use `couchctl state --maybe-away` on a laptop that moves between networks. `--via HOST:PORT` does the same without you saying where the machine is: it names something that is always on the devices' network (the router's web port, say) and every device reads unknown when that does not answer a connection either. `--host ADDRESS` reads one Samsung set with no config file, and `--json` prints `true`, `false` or `null` for each device.
 - The Samsung websocket uses the set's own self-signed certificate, so that one connection is not verified.
 - Tested on Samsung Tizen televisions from recent years and an XGIMI projector running Android TV.
 

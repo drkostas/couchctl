@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `couchctl state --host ADDRESS` reads one Samsung set with no config file, `--json` prints `true`, `false` or `null` (unknown) for each device, and `--via HOST:PORT` names something always on the devices' network, such as the router's web port, and reads every device as unknown when that does not answer a connection. A set that does not answer reads off only when this machine can see its network, and `--via` lets a machine on a changing network check that itself. `--maybe-away` is unchanged.
 - `couchctl receivers [DEVICE...]` and `couchctl.receivers.receivers(dev)`: which ways a Samsung set can take a video sent to it from a phone or a computer, each answered yes, no or unknown. `cast` is a Google Cast receiver (`/setup/eureka_info` on port 8008), `dlna` is a UPnP `MediaRenderer` (`/dmr` on port 9197), and `airplay` is whether something listens on port 7000, which is a port and not a receiver seen working. Yes is that the set answered as that kind of receiver. No is that it answered and is not one, because the port refused or the page was something else. Unknown is that nothing was learned. The set is asked about its own API port first, and a set that does not answer it is unknown for all three and is not asked on the three ports, because a set in standby leaves the network and its ports read as closed without that being what it is. It only reads and wakes nothing. `--json` prints `null` for unknown, and `--host ADDRESS` reads one set with no config file.
 
 ## 0.4.0

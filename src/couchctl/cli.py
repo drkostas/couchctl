@@ -25,10 +25,38 @@ def _targets(cfg: Config, names: list[str]):
     return [cfg.device(n) for n in names] if names else [d for d in cfg.devices.values() if d.kind in SCREENS]
 
 
+def _answers(via: str) -> bool | None:
+    """Whether HOST:PORT answers a connection, asked twice because one refusal is not a verdict. None when `via` is not HOST:PORT."""
+    host, _, port = via.rpartition(":")
+    if not host or not port.isdigit():
+        return None
+    return samsung.reachable(host, int(port)) or samsung.reachable(host, int(port), timeout=3.0)
+
+
 def cmd_state(cfg, args) -> int:
-    for dev in _targets(cfg, args.devices):
-        s = power.state(dev, on_their_network=not args.maybe_away)
-        print(f"{dev.name}: {'on' if s else 'off' if s is False else 'unknown'}")
+    """Whether each device is on, off or unknown. Reads only, and wakes nothing.
+
+    A set that does not answer reads off, which is only true when this machine can see the devices' network. So
+    --maybe-away says it may not, and --via HOST:PORT names something that is always on that network (the router's
+    web port, say) and reads every device as unknown when that does not answer either."""
+    here = not args.maybe_away
+    if here and args.via:
+        seen = _answers(args.via)
+        if seen is None:
+            print("state: --via is HOST:PORT", file=sys.stderr)
+            return 2
+        here = seen
+    if cfg is None:      # --host, which needs no config
+        devices = [Device(name=args.host, kind="samsung", host=args.host, api_port=args.api_port)]
+    else:
+        devices = _targets(cfg, args.devices)
+    out = {}
+    for dev in devices:
+        out[dev.name] = s = power.state(dev, on_their_network=here)
+        if not args.json:
+            print(f"{dev.name}: {'on' if s else 'off' if s is False else 'unknown'}")
+    if args.json:
+        print(json.dumps(out, indent=2))
     return 0
 
 
@@ -297,6 +325,12 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("state", help="whether each device is on")
     s.add_argument("devices", nargs="*")
     s.add_argument("--maybe-away", action="store_true", help="this machine may not be on the devices' network; report unknown")
+    s.add_argument("--via", metavar="HOST:PORT",
+                   help="something always on the devices' network, such as the router's web port; "
+                        "report unknown when it does not answer")
+    s.add_argument("--host", help="read the samsung set at this address, with no config file")
+    s.add_argument("--api-port", type=int, default=8001, help="with --host, the set's own API port")
+    s.add_argument("--json", action="store_true", help="print the answers as JSON, with null for unknown")
     s.set_defaults(fn=cmd_state)
 
     s = sub.add_parser("info", help="what a samsung set says about itself")
@@ -414,6 +448,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "skill":
         print(f"installed {install_skill(args.dir)}")
         return 0
+    if args.cmd == "state" and args.host:
+        if args.devices:
+            print("state: name devices or give --host, not both", file=sys.stderr)
+            return 2
+        return cmd_state(None, args)
     if args.cmd == "receivers" and args.host:
         if args.devices:
             print("receivers: name devices or give --host, not both", file=sys.stderr)
