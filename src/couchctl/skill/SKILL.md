@@ -84,6 +84,7 @@ couchctl launch tv-a 3201606009684
 couchctl launch projector com.spotify.tv.android
 couchctl front projector           # the package in front
 couchctl front tv-a <id> <id>      # which of these Samsung ids is visible
+couchctl receivers tv-a            # can it take a video sent to it: cast, dlna, airplay (yes, no, unknown)
 couchctl text tv-a "jazz radio"    # type into the open text field
 couchctl text tv-a "jazz radio" --enter   # type, then submit
 couchctl keyboard tv-a youtube "disco set"  # walk an app's own keyboard to type it
@@ -96,6 +97,12 @@ couchctl keyboard tv-a youtube "disco set"  # walk an app's own keyboard to type
 `couchctl off` reads the state again first and refuses when the screen is not answering, because on these devices a power key sent to a sleeping screen can wake it. `couchctl on` sends the packet every 2 seconds and reports `success` only once the screen answers, or `failure` after 25 seconds. A set switched off moments earlier is still shutting down for several seconds and ignores a packet sent then, which is why it keeps sending.
 
 On Android, `launch` uses `monkey` with the `LEANBACK_LAUNCHER` category, because TV apps register there and not under the phone launcher. "has no TV launcher activity" means the package has no TV entry point.
+
+## Which ways a set can take a video sent to it
+
+`couchctl receivers tv-a` asks a Samsung set whether it answers as a Google Cast receiver (`/setup/eureka_info` on port 8008), as a DLNA receiver (a `MediaRenderer` description at `/dmr` on port 9197) and whether something listens on AirPlay's port 7000. Each answer is yes, no or unknown, and `--json` prints `null` for unknown. The airplay answer is a port, not a receiver seen working. It only reads.
+
+Never report a set that did not answer as unable to receive. A set in standby leaves the network, so all its ports read as closed and none of that is its answer. couchctl asks the set's own API port (8001) first and answers unknown for all three when the set does not answer it. Keep that difference in anything that records the answers, and never wake a set to take a reading. A set with no config on the machine that reads it is read with `couchctl receivers --host <address>`.
 
 ## Step 5, find app ids
 

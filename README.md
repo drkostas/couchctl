@@ -48,6 +48,7 @@ couchctl key living-room KEY_HOME
 couchctl text living-room "jazz radio" --enter   # type into the open field, then submit
 couchctl keyboard living-room youtube "disco set"  # walk an app's own keyboard to type it
 couchctl front living-room        # which redirected app is on screen
+couchctl receivers living-room   # can it take a video sent to it: Cast, DLNA, AirPlay (yes, no or unknown)
 couchctl watch                    # redirect the app buttons until stopped
 couchctl watch --dry-run          # log presses without launching anything
 couchctl sideload living-room app.wgt --sign myprofile   # install or update a sideloaded app
@@ -87,6 +88,16 @@ The set answers HTTP on port 8001 without a password. That is enough to read its
 A remote command (`samsung.send_key`, `send_keys`, `send_text`) answers `(ok, why)` as before, and the answer also has a `.token` that says what the set did with the token it held. `"accepted"` means the set opened the remote channel with it. `"refused"` means the set no longer accepts it, either at once or by asking on its own screen whether to allow the remote and getting no answer. `None` means the command never reached that question (the set was not answering, no token was held, or something else went wrong), so nothing is known about the token. A program that keeps a record of its television can note a refused token from this and does not have to read the sentence.
 
 A Samsung app id is the long number in the Samsung app store (3201606009684 is Spotify), or for a sideloaded app the id its package declares. To find the id behind a button, press the button and run `couchctl front <device> <id> <id> ...` with the ids you suspect, or read the list from the set with `sdb shell 0 vd_applist` if you have Tizen Studio.
+
+## Which ways a set can take a video sent to it
+
+`couchctl receivers living-room` asks a Samsung set three questions and answers each with yes, no or unknown. It only reads, wakes nothing and plays nothing.
+
+- `cast`, a Google Cast receiver. The set answers at `http://<address>:8008/setup/eureka_info` with a JSON description.
+- `dlna`, a DLNA receiver. The set describes itself at `http://<address>:9197/dmr` as a UPnP `MediaRenderer`.
+- `airplay`, whether something listens on TCP port 7000. A listening port says less than a description does, so `yes` here means the port is open and not that a receiver was seen working.
+
+Yes means the set answered as that kind of receiver. No means the set answered and is not one, because the port refused the connection or the page was something else. Unknown means nothing was learned. A set in standby usually leaves the network, so every one of its ports reads as closed, and closed is not what it is. The set is therefore asked about its own API port (8001) first, and a set that does not answer it reads unknown for all three and the three ports are not asked. `--json` prints `null` for unknown. `couchctl receivers --host 192.0.2.10` reads one set with no config file, which suits a small always-on machine on the screens' network.
 
 ## Typing into an app that has its own keyboard
 
