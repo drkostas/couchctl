@@ -211,6 +211,23 @@ def cmd_hue(cfg, args) -> int:
         elif args.action == "scene":
             scene = bridge.recall_scene(args.target, group=args.group)
             print(f"showing {scene['name']}")
+        elif args.action == "switches":
+            for sw in bridge.switches():
+                print(f"{sw['name']} ({sw['product']})")
+                for btn in sw["buttons"]:
+                    doing = ", ".join(b["name"] or b["id"] for b in btn["behaviors"]) or "nothing names it"
+                    print(f"  button {btn['control']}: {doing}")
+        elif args.action == "identify":
+            light = bridge.identify(args.target)
+            print(f"{light['name']} is blinking")
+        elif args.action == "place":
+            zones = args.zone if args.zone else ([] if args.clear_zones else None)
+            if args.room is None and zones is None:
+                print("place needs --room, --zone or --clear-zones", file=sys.stderr)
+                return 2
+            out = bridge.place_light(args.target, room=args.room, zones=zones)
+            print(f"{out['before']['name']}: room {out['before']['room']} to {out['after']['room']}, "
+                  f"zones {','.join(out['before']['zones']) or 'none'} to {','.join(out['after']['zones']) or 'none'}")
     except (hue.HueError, ValueError) as e:
         print(str(e), file=sys.stderr)
         return 1
@@ -406,8 +423,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--report-token-env", help="name of an environment variable holding a bearer token for --report-url")
     s.set_defaults(fn=cmd_watch)
 
-    s = sub.add_parser("hue", help="Philips Hue lights through the bridge: discover, lights, groups, scenes, light, group, scene")
-    s.add_argument("action", choices=("discover", "lights", "groups", "scenes", "light", "group", "scene"))
+    s = sub.add_parser("hue", help="Philips Hue lights through the bridge: discover, lights, groups, scenes, light, group, scene, "
+                                   "switches, identify, place")
+    s.add_argument("action", choices=("discover", "lights", "groups", "scenes", "light", "group", "scene",
+                                      "switches", "identify", "place"))
     s.add_argument("device", nargs="?", help="the bridge's name in the config (not needed for discover)")
     s.add_argument("target", nargs="?", help="light, room, zone or scene, by name or id")
     onoff = s.add_mutually_exclusive_group()
@@ -418,6 +437,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--kelvin", type=int, help="a white's color temperature, about 2000 to 6500")
     s.add_argument("--transition", type=int, help="milliseconds to change over")
     s.add_argument("--group", help="scene: the room or zone whose scene it is")
+    s.add_argument("--room", help="place: the room to move the light into")
+    s.add_argument("--zone", action="append", help="place: a zone the light should be in (repeat it for several)")
+    s.add_argument("--clear-zones", action="store_true", help="place: take the light out of every zone")
     s.set_defaults(fn=cmd_hue)
 
     s = sub.add_parser("relay", help="relay sdb from 127.0.0.1 to a set, optionally connecting from the address it trusts (needs no config)")

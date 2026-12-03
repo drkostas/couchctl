@@ -250,3 +250,158 @@ def test_reach_tells_untrusted_apart_from_unreachable_while_config_stays_empty()
     # config() keeps its contract: {} for BOTH failures, so its callers and their tests are untouched
     assert hue.config("192.0.2.40", transport=cert_fail) == {}
     assert hue.config("192.0.2.40", transport=refused) == {}
+
+
+class SwitchBridge(FakeBridge):
+    """The fake bridge with a wall switch, a second room and a second zone, and a bridge that keeps what it is sent."""
+
+    def __init__(self):
+        super().__init__()
+        self.res["device"] = [
+            {"id": "d1", "metadata": {"name": "Desk lamp"}, "product_data": {"product_name": "Hue color lamp"}},
+            {"id": "d2", "metadata": {"name": "Plant plug"}, "product_data": {"product_name": "Hue smart plug"}},
+            {"id": "d3", "metadata": {"name": "Strip"}, "product_data": {"product_name": "Hue lightstrip"}},
+            {"id": "sw1", "metadata": {"name": "Hall switch"}, "product_data": {"product_name": "Hue dimmer switch"}},
+        ]
+        self.res["button"] = [{"id": "b2", "owner": {"rid": "sw1"}, "metadata": {"control_id": 2}},
+                              {"id": "b1", "owner": {"rid": "sw1"}, "metadata": {"control_id": 1}}]
+        self.res["behavior_instance"] = [{
+            "id": "bi1", "script_id": "script-1", "enabled": True, "status": "running",
+            "metadata": {"name": "Hall switch buttons"},
+            "configuration": {"device": {"rid": "sw1", "rtype": "device"},
+                              "buttons": {"b1": {"on_short_release": {"scene": "s1"}},
+                                          "b2": {"on_short_release": {"scene": "s3"}}}},
+            "dependees": [{"type": "ResourceDependee", "target": {"rid": "sw1", "rtype": "device"}, "level": "critical"}]}]
+        self.res["room"].append({"id": "r2", "metadata": {"name": "Bedroom"}, "children": [],
+                                 "services": [{"rid": "g3", "rtype": "grouped_light"}]})
+        self.res["zone"].append({"id": "zn2", "metadata": {"name": "Reading"}, "children": [],
+                                 "services": [{"rid": "g4", "rtype": "grouped_light"}]})
+        self.ignore: set[str] = set()       # "kind/id" the bridge says yes to and does not keep
+        self.refuse: set[str] = set()       # "kind/id" the bridge refuses
+
+    def __call__(self, method, url, body, headers, timeout):
+        out = super().__call__(method, url, body, headers, timeout)
+        parts = url.split("/clip/v2/", 1)[-1].split("/")
+        if len(parts) == 3 and parts[0] == "resource":
+            _, rtype, rid = parts
+            if method == "GET":
+                rows = [r for r in self.res.get(rtype, []) if r["id"] == rid]
+                return 200, json.dumps({"errors": [], "data": rows}).encode()
+            if method == "PUT":
+                key = f"{rtype}/{rid}"
+                if key in self.refuse:
+                    return 400, json.dumps({"errors": [{"description": "device is already in a room"}], "data": []}).encode()
+                sent = json.loads(body) if body else {}
+                row = next((r for r in self.res.get(rtype, []) if r["id"] == rid), None)
+                if row is not None and key not in self.ignore:
+                    for k in ("children", "configuration"):
+                        if k in sent:
+                            row[k] = sent[k]
+        return out
+
+
+def _bridge(fake):
+    return hue.Bridge("192.0.2.40", KEY, transport=fake)
+
+
+def test_switches_list_each_button_with_the_behaviours_that_name_it():
+    b = _bridge(SwitchBridge())
+    [behavior] = b.behaviors()
+    assert behavior["devices"] == ["sw1"] and behavior["buttons"] == ["b1", "b2"] and behavior["enabled"] is True
+    [switch] = b.switches()
+    assert switch["name"] == "Hall switch" and switch["product"] == "Hue dimmer switch"
+    assert [x["control"] for x in switch["buttons"]] == [1, 2]                 # in button order, however the bridge listed them
+    assert switch["buttons"][0]["behaviors"] == [{"id": "bi1", "name": "Hall switch buttons", "enabled": True}]
+
+
+def test_set_behavior_returns_the_old_configuration_and_reads_the_new_one_back():
+    fake = SwitchBridge()
+    b = _bridge(fake)
+    new = {"device": {"rid": "sw1", "rtype": "device"}, "buttons": {"b1": {"on_short_release": {"scene": "s3"}}}}
+    out = b.set_behavior("Hall switch buttons", new)
+    assert out["old"]["buttons"]["b1"] == {"on_short_release": {"scene": "s1"}}
+    assert out["new"] == new and fake.res["behavior_instance"][0]["configuration"] == new
+    b.set_behavior("bi1", out["old"])                                           # putting it back is the same call
+    assert fake.res["behavior_instance"][0]["configuration"] == out["old"]
+
+
+def test_set_behavior_sends_the_old_one_again_when_the_bridge_does_not_keep_the_new():
+    fake = SwitchBridge()
+    before = json.loads(json.dumps(fake.res["behavior_instance"][0]["configuration"]))
+    fake.ignore.add("behavior_instance/bi1")
+    with pytest.raises(hue.HueError, match="did not keep"):
+        _bridge(fake).set_behavior("bi1", {"buttons": {}})
+    sent = [body for path, body in fake.puts() if path == "resource/behavior_instance/bi1"]
+    assert sent == [{"configuration": {"buttons": {}}}, {"configuration": before}]      # the change, then the old one back
+    assert fake.res["behavior_instance"][0]["configuration"] == before
+
+
+def test_place_light_moves_the_device_between_rooms_and_sets_the_zones():
+    fake = SwitchBridge()
+    b = _bridge(fake)
+    assert b.placement("Desk lamp") == {"light": "l1", "name": "Desk lamp", "device": "d1", "room": "r1", "zones": []}
+    out = b.place_light("Desk lamp", room="Bedroom", zones=["Reading", "Top lights"])
+    assert out["before"]["room"] == "r1" and out["after"]["room"] == "r2" and out["after"]["zones"] == ["zn1", "zn2"]
+    assert [c["rid"] for c in fake.res["room"][0]["children"]] == ["d2"]
+    assert fake.res["room"][1]["children"] == [{"rid": "d1", "rtype": "device"}]
+    puts = [p for p, _ in fake.puts()]
+    assert puts.index("resource/room/r1") < puts.index("resource/room/r2")           # out of the old room before into the new
+    # the placement it returned puts the light back
+    b.place_light("Desk lamp", room=out["before"]["room"], zones=out["before"]["zones"])
+    assert b.placement("Desk lamp") == out["before"]
+
+
+def test_place_light_leaves_the_zones_alone_unless_asked_and_empties_them_with_a_list():
+    fake = SwitchBridge()
+    b = _bridge(fake)
+    b.place_light("Strip", zones=["Reading"])
+    assert b.placement("Strip")["zones"] == ["zn2"]
+    before = len(fake.puts())
+    b.place_light("Strip", room="Bedroom")                                           # zones None
+    assert b.placement("Strip")["zones"] == ["zn2"] and b.placement("Strip")["room"] == "r2"
+    b.place_light("Strip", zones=[])
+    assert b.placement("Strip")["zones"] == [] and len(fake.puts()) > before
+    n = len(fake.puts())
+    b.place_light("Strip", room="Bedroom", zones=[])                                 # already there: nothing to send
+    assert len(fake.puts()) == n
+
+
+def test_place_light_puts_back_what_it_moved_when_a_step_fails_or_is_not_kept():
+    fake = SwitchBridge()
+    fake.refuse.add("room/r2")
+    b = _bridge(fake)
+    with pytest.raises(hue.HueError, match="put back"):
+        b.place_light("Desk lamp", room="Bedroom")
+    assert b.placement("Desk lamp")["room"] == "r1"                                  # r1 lost the device and got it back
+    fake.refuse.clear()
+    fake.ignore.add("room/r2")
+    with pytest.raises(hue.HueError, match="did not keep"):
+        b.place_light("Desk lamp", room="Bedroom")
+    assert b.placement("Desk lamp")["room"] == "r1"
+    with pytest.raises(hue.HueError, match="no room called"):
+        b.place_light("Desk lamp", room="Garage")
+
+
+def test_identify_makes_one_light_blink():
+    fake = SwitchBridge()
+    _bridge(fake).identify("Strip")
+    assert fake.puts() == [("resource/light/l3", {"identify": {"action": "identify"}})]
+
+
+def test_cli_lists_switches_blinks_a_light_and_places_it(tmp_path, monkeypatch, capsys):
+    cfg = tmp_path / "config.toml"
+    tokens = tmp_path / "tokens.json"
+    tokens.write_text(json.dumps({"lights": KEY}))
+    cfg.write_text(f'token_file = "{tokens}"\n[devices.lights]\nkind = "hue"\nhost = "192.0.2.40"\n')
+    fake = SwitchBridge()
+    monkeypatch.setattr(hue, "_https", fake)
+    assert main(["--config", str(cfg), "hue", "switches", "lights"]) == 0
+    out = capsys.readouterr().out
+    assert "Hall switch (Hue dimmer switch)" in out and "button 1: Hall switch buttons" in out
+    assert main(["--config", str(cfg), "hue", "identify", "lights", "Strip"]) == 0
+    assert "Strip is blinking" in capsys.readouterr().out
+    assert main(["--config", str(cfg), "hue", "place", "lights", "Desk lamp", "--room", "Bedroom", "--zone", "Reading"]) == 0
+    assert "room r1 to r2" in capsys.readouterr().out
+    assert main(["--config", str(cfg), "hue", "place", "lights", "Desk lamp"]) == 2          # nothing to change is not a change
+    assert main(["--config", str(cfg), "hue", "place", "lights", "Desk lamp", "--room", "Garage"]) == 1
+    assert "no room called" in capsys.readouterr().err
