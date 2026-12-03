@@ -329,10 +329,18 @@ def test_describe_events_reads_a_buttons_configuration_in_plain_words():
     assert hue.describe_events(DIMMER_BUTTONS["b-dim"]) == [{"event": "on_repeat", "label": "While held", "does": "dim down"}]
     short, long_ = hue.describe_events(DIMMER_BUTTONS["b-on"], names)
     assert short["label"] == "Short press" and long_ == {"event": "on_long_press", "label": "Long press", "does": "all off"}
-    assert short["does"] == ("time based extended by time of day, from 17:00 recall Relax, from 23:05 recall a recipe, "
+    assert short["does"] == ("time based extended from 17:00 recall Relax, from 23:05 recall a recipe, "
                              "repeat timeout 3 seconds, with off enabled yes")                    # a name it knows, and "a recipe" for one it does not
     where = hue.describe_events({"where": [{"group": {"rid": "room-1", "rtype": "room"}}], "on_long_press": {"action": "do_nothing"}}, names)
     assert where[0] == {"event": "where", "label": "Applies to", "does": "Hall"} and where[1]["does"] == "do nothing"
+
+
+def test_describe_events_does_not_invent_a_time_for_a_cycle_of_scenes():
+    cycle = {"on_short_release": {"scene_cycle_extended": {"with_off": {"enabled": False}, "repeat_timeout": {"seconds": 3},
+             "slots": [[{"action": {"recall": {"rid": "sc-a", "rtype": "scene"}}}], [{"action": {"recall": {"rid": "sc-b", "rtype": "scene"}}}]]}}}
+    [short] = hue.describe_events(cycle, {"sc-a": "Bright", "sc-b": "Dimmed"})
+    assert short["does"] == "scene cycle extended recall Bright, recall Dimmed, with off enabled no, repeat timeout 3 seconds"
+    assert "from" not in short["does"]                                                           # no start time was given, so none is said
 
 
 def test_describe_events_says_what_it_does_not_know_in_the_configurations_own_words():

@@ -330,7 +330,7 @@ def _reference(ref: dict, names: dict) -> str:
 
 def _words(value, names: dict) -> str:
     """Any part of a button's configuration in plain words: strings with their underscores read as spaces, a recall by the name of what it
-    recalls, a list of time slots as "from 17:00 ...", and anything not known as its key and its words, so an unfamiliar shape still reads."""
+    recalls, a time slot as "from 17:00 ..." when it has a start time, and anything not known as its key and its words, so an unfamiliar shape still reads."""
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, (int, float)):
@@ -352,11 +352,13 @@ def _words(value, names: dict) -> str:
     if isinstance(value.get("slots"), list):
         slots = []
         for slot in value["slots"]:
-            start = slot.get("start_time") or {}
-            at = f"{int(start.get('hour', 0)):02d}:{int(start.get('minute', 0)):02d}"
-            slots.append(f"from {at} {_words(slot.get('actions') or [], names)}")
+            # a slot is an object with its actions and, for a timed one, its start time, or just the list of its actions
+            doing = _words(slot.get("actions") or [] if isinstance(slot, dict) else slot, names)
+            start = slot.get("start_time") if isinstance(slot, dict) else None
+            # a slot that has a start time says when, and one that has none (a cycle of scenes) is only what it does
+            slots.append(f"from {int(start.get('hour', 0)):02d}:{int(start.get('minute', 0)):02d} {doing}" if isinstance(start, dict) else doing)
         rest = {k: v for k, v in value.items() if k != "slots"}
-        return "by time of day, " + ", ".join(slots + [f"{k.replace('_', ' ')} {_words(v, names)}" for k, v in rest.items()])
+        return ", ".join(slots + [f"{k.replace('_', ' ')} {_words(v, names)}" for k, v in rest.items()])
     return ", ".join(f"{k.replace('_', ' ')} {_words(v, names)}" for k, v in value.items())
 
 
