@@ -331,8 +331,15 @@ def test_describe_events_reads_a_buttons_configuration_in_plain_words():
     assert short["label"] == "Short press" and long_ == {"event": "on_long_press", "label": "Long press", "does": "all off"}
     assert short["does"] == ("time based extended from 17:00 recall Relax, from 23:05 recall a recipe, "
                              "repeat timeout 3 seconds, with off enabled yes")                    # a name it knows, and "a recipe" for one it does not
-    where = hue.describe_events({"where": [{"group": {"rid": "room-1", "rtype": "room"}}], "on_long_press": {"action": "do_nothing"}}, names)
+    where = hue.describe_events({"on_long_press": {"action": "do_nothing"}, "where": [{"group": {"rid": "room-1", "rtype": "room"}}]}, names)
     assert where[0] == {"event": "where", "label": "Applies to", "does": "Hall"} and where[1]["does"] == "do nothing"
+
+
+def test_describe_events_reads_a_button_in_the_same_order_whatever_order_it_was_stored_in():
+    parts = {"on_repeat": {"action": "dim_up"}, "on_long_press": {"action": "all_off"}, "on_short_release": {"action": "do_nothing"}}
+    backwards = dict(reversed(list(parts.items())))
+    assert [p["label"] for p in hue.describe_events(parts)] == ["Short press", "Long press", "While held"]
+    assert hue.describe_events(parts) == hue.describe_events(backwards)
 
 
 def test_describe_events_does_not_invent_a_time_for_a_cycle_of_scenes():

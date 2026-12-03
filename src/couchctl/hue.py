@@ -320,6 +320,9 @@ def _holds(have, sent) -> bool:
 #: what a button event of a behaviour is called. Only the events seen on a real dimmer switch and a smart button are given words of their
 #: own, every other event is its key with the "on_" taken off and the underscores read as spaces, so nothing is claimed that was not seen
 EVENT_WORDS = {"on_short_release": "Short press", "on_long_press": "Long press", "on_repeat": "While held"}
+#: the order a button's parts are read in: where it applies, then a short press, a long press and while held, then anything else as the
+#: configuration gave it. A JSON store may keep an object's keys in any order, so the words must not depend on it
+_EVENT_ORDER = {"where": 0, "on_short_release": 1, "on_long_press": 2, "on_repeat": 3}
 
 
 def _reference(ref: dict, names: dict) -> str:
@@ -370,7 +373,7 @@ def describe_events(button: dict, names: dict | None = None) -> list[dict]:
     or "a recipe". The words are read from the configuration and nothing else is added to them."""
     names = names or {}
     out = []
-    for key, value in (button or {}).items():
+    for key, value in sorted((button or {}).items(), key=lambda kv: _EVENT_ORDER.get(kv[0], 4)):
         if key.startswith("on_"):
             label = EVENT_WORDS.get(key) or key[3:].replace("_", " ").capitalize()
         elif key == "where":
