@@ -314,6 +314,41 @@ def test_switches_list_each_button_with_the_behaviours_that_name_it():
     assert switch["buttons"][0]["behaviors"] == [{"id": "bi1", "name": "Hall switch buttons", "enabled": True}]
 
 
+DIMMER_BUTTONS = {          # the shapes a dimmer switch and a smart button report, with invented ids
+    "b-on": {"on_short_release": {"time_based_extended": {
+                 "repeat_timeout": {"seconds": 3}, "with_off": {"enabled": True},
+                 "slots": [{"actions": [{"action": {"recall": {"rid": "sc-relax", "rtype": "scene"}}}], "start_time": {"hour": 17, "minute": 0}},
+                           {"actions": [{"action": {"recall": {"rid": "rc-1", "rtype": "recipe"}}}], "start_time": {"hour": 23, "minute": 5}}]}},
+             "on_long_press": {"action": "all_off"}},
+    "b-dim": {"on_repeat": {"action": "dim_down"}},
+}
+
+
+def test_describe_events_reads_a_buttons_configuration_in_plain_words():
+    names = {"sc-relax": "Relax", "room-1": "Hall"}
+    assert hue.describe_events(DIMMER_BUTTONS["b-dim"]) == [{"event": "on_repeat", "label": "While held", "does": "dim down"}]
+    short, long_ = hue.describe_events(DIMMER_BUTTONS["b-on"], names)
+    assert short["label"] == "Short press" and long_ == {"event": "on_long_press", "label": "Long press", "does": "all off"}
+    assert short["does"] == ("time based extended by time of day, from 17:00 recall Relax, from 23:05 recall a recipe, "
+                             "repeat timeout 3 seconds, with off enabled yes")                    # a name it knows, and "a recipe" for one it does not
+    where = hue.describe_events({"where": [{"group": {"rid": "room-1", "rtype": "room"}}], "on_long_press": {"action": "do_nothing"}}, names)
+    assert where[0] == {"event": "where", "label": "Applies to", "does": "Hall"} and where[1]["does"] == "do nothing"
+
+
+def test_describe_events_says_what_it_does_not_know_in_the_configurations_own_words():
+    [new] = hue.describe_events({"on_initial_press": {"action": "something_new"}})
+    assert new == {"event": "on_initial_press", "label": "Initial press", "does": "something new"}       # no meaning is made up for an event
+    [dial] = hue.describe_events({"on_dial_turn": {"rotation": {"steps": 3}}})
+    assert dial["label"] == "Dial turn" and dial["does"] == "rotation steps 3"
+    assert hue.describe_events({}) == [] and hue.describe_events(None) == []
+
+
+def test_button_actions_describes_every_button_a_behaviour_configures():
+    out = _bridge(SwitchBridge()).button_actions()
+    assert sorted(out) == ["b1", "b2"]
+    assert out["b1"] == [{"event": "on_short_release", "label": "Short press", "does": "scene s1"}]
+
+
 def test_set_behavior_returns_the_old_configuration_and_reads_the_new_one_back():
     fake = SwitchBridge()
     b = _bridge(fake)
@@ -398,6 +433,7 @@ def test_cli_lists_switches_blinks_a_light_and_places_it(tmp_path, monkeypatch, 
     assert main(["--config", str(cfg), "hue", "switches", "lights"]) == 0
     out = capsys.readouterr().out
     assert "Hall switch (Hue dimmer switch)" in out and "button 1: Hall switch buttons" in out
+    assert "    Short press: scene s1" in out and "    Short press: scene s3" in out        # and what each button does, under it
     assert main(["--config", str(cfg), "hue", "identify", "lights", "Strip"]) == 0
     assert "Strip is blinking" in capsys.readouterr().out
     assert main(["--config", str(cfg), "hue", "place", "lights", "Desk lamp", "--room", "Bedroom", "--zone", "Reading"]) == 0

@@ -74,14 +74,14 @@ couchctl hue groups lights                    # rooms and zones
 couchctl hue light lights "Desk lamp" --on --brightness 40 --color "#ff8800"
 couchctl hue group lights "Living room" --off
 couchctl hue scene lights Relax --group "Living room"
-couchctl hue switches lights                  # each switch's buttons and the behaviours that name them
+couchctl hue switches lights                  # each switch's buttons, the behaviours that name them and what each press does
 couchctl hue identify lights "Desk lamp"      # make one light blink, to tell which one it is
 couchctl hue place lights "Desk lamp" --room Bedroom --zone Reading
 ```
 
 The bridge gives a key only within about 30 seconds of its link button being pressed, and that press is the permission: nothing can take a key without it. `pair` keeps asking for those 30 seconds, so the button can be pressed before or just after starting it. The key goes in the same token file as the televisions' tokens. Lights, rooms and scenes are found by name or by their id on the bridge, so set them up in the Hue app and use the names you gave them there.
 
-From Python, `couchctl.hue` has `discover`, `config`, `pair` and a `Bridge` with `lights()`, `groups()`, `scenes()`, `set_light()`, `set_group()` and `recall_scene()`, and for switches and placement `behaviors()`, `switches()`, `placement()`, `identify()`, `set_behavior()` and `place_light()`. `set_behavior(ref, configuration)` changes what a switch button does, returns the old configuration so it can be sent back, reads the new one back and sends the old one again when the bridge did not keep it. `place_light(ref, room=, zones=)` moves a light's device between rooms and sets its zones, returns the placement before and after, and puts back every step it took when one fails. It uses the bridge's local CLIP v2 API over HTTPS. The bridge's certificate is signed by the vendor's own authority, so the connection is encrypted but the certificate is not checked, as most local Hue clients do. Use it on a network you trust.
+From Python, `couchctl.hue` has `discover`, `config`, `pair` and a `Bridge` with `lights()`, `groups()`, `scenes()`, `set_light()`, `set_group()` and `recall_scene()`, and for switches and placement `behaviors()`, `switches()`, `button_actions()`, `placement()`, `identify()`, `set_behavior()` and `place_light()`. `set_behavior(ref, configuration)` changes what a switch button does, returns the old configuration so it can be sent back, reads the new one back and sends the old one again when the bridge did not keep it. `place_light(ref, room=, zones=)` moves a light's device between rooms and sets its zones, returns the placement before and after, and puts back every step it took when one fails. It uses the bridge's local CLIP v2 API over HTTPS. The bridge's certificate is signed by the vendor's own authority, so the connection is encrypted but the certificate is not checked, as most local Hue clients do. Use it on a network you trust.
 
 ## Samsung televisions
 

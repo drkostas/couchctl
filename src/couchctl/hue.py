@@ -317,6 +317,68 @@ def _holds(have, sent) -> bool:
     return have == sent
 
 
+#: what a button event of a behaviour is called. Only the events seen on a real dimmer switch and a smart button are given words of their
+#: own, every other event is its key with the "on_" taken off and the underscores read as spaces, so nothing is claimed that was not seen
+EVENT_WORDS = {"on_short_release": "Short press", "on_long_press": "Long press", "on_repeat": "While held"}
+
+
+def _reference(ref: dict, names: dict) -> str:
+    """A reference to another resource ({"rid": ..., "rtype": ...}) as its name when it is known, else as "a <type>"."""
+    rid = ref.get("rid")
+    return names.get(rid) or f"a {str(ref.get('rtype') or 'resource').replace('_', ' ')}"
+
+
+def _words(value, names: dict) -> str:
+    """Any part of a button's configuration in plain words: strings with their underscores read as spaces, a recall by the name of what it
+    recalls, a list of time slots as "from 17:00 ...", and anything not known as its key and its words, so an unfamiliar shape still reads."""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        return value.replace("_", " ")
+    if isinstance(value, list):
+        return "; ".join(_words(v, names) for v in value)
+    if not isinstance(value, dict):
+        return str(value)
+    if set(value) == {"action"}:
+        return _words(value["action"], names)
+    if isinstance(value.get("recall"), dict) and "rid" in value["recall"]:
+        return "recall " + _reference(value["recall"], names)
+    if "rid" in value:
+        return _reference(value, names)
+    if set(value) == {"seconds"}:
+        return f"{value['seconds']} seconds"
+    if isinstance(value.get("slots"), list):
+        slots = []
+        for slot in value["slots"]:
+            start = slot.get("start_time") or {}
+            at = f"{int(start.get('hour', 0)):02d}:{int(start.get('minute', 0)):02d}"
+            slots.append(f"from {at} {_words(slot.get('actions') or [], names)}")
+        rest = {k: v for k, v in value.items() if k != "slots"}
+        return "by time of day, " + ", ".join(slots + [f"{k.replace('_', ' ')} {_words(v, names)}" for k, v in rest.items()])
+    return ", ".join(f"{k.replace('_', ' ')} {_words(v, names)}" for k, v in value.items())
+
+
+def describe_events(button: dict, names: dict | None = None) -> list[dict]:
+    """What one button does, in plain words, from its entry in a behaviour's configuration (the object under `buttons`, keyed by the
+    button's id). Each part of it comes back as {"event", "label", "does"}: an event the bridge reports (a short press, a long press, while
+    held) with what it does, and a setting that is not an event (such as the room it applies to) with the setting's words.
+    `names` maps ids to names (scenes, rooms, zones) so a recall or a group is named, and one it does not know reads as "a scene"
+    or "a recipe". The words are read from the configuration and nothing else is added to them."""
+    names = names or {}
+    out = []
+    for key, value in (button or {}).items():
+        if key.startswith("on_"):
+            label = EVENT_WORDS.get(key) or key[3:].replace("_", " ").capitalize()
+        elif key == "where":
+            label, value = "Applies to", [(g.get("group") or g) for g in value or []]
+        else:
+            label = key.replace("_", " ").capitalize()
+        out.append({"event": key, "label": label, "does": _words(value, names)})
+    return out
+
+
 class Bridge:
     """One bridge, reached at `host` with an application key from pair()."""
 
@@ -435,6 +497,18 @@ class Bridge:
                 out.append({"id": d["id"], "name": (d.get("metadata") or {}).get("name", ""),
                             "product": (d.get("product_data") or {}).get("product_name", ""),
                             "buttons": sorted(owners[d["id"]], key=lambda x: (x["control"] is None, x["control"]))})
+        return out
+
+    def button_actions(self) -> dict[str, list[dict]]:
+        """What each button that a behaviour configures does, in plain words, by the button's id: describe_events of its entry in the
+        configuration, with the scenes, rooms and zones the bridge holds as the names."""
+        names = {s["id"]: s["name"] for s in self.scenes()}
+        names.update({g["id"]: g["name"] for g in self.groups()})
+        out: dict[str, list[dict]] = {}
+        for b in self.behaviors():
+            for button_id, entry in ((b["configuration"].get("buttons") or {}).items()):
+                if isinstance(entry, dict):
+                    out[button_id] = describe_events(entry, names)
         return out
 
     def placement(self, ref: str) -> dict:

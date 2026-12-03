@@ -212,11 +212,14 @@ def cmd_hue(cfg, args) -> int:
             scene = bridge.recall_scene(args.target, group=args.group)
             print(f"showing {scene['name']}")
         elif args.action == "switches":
+            actions = bridge.button_actions()
             for sw in bridge.switches():
                 print(f"{sw['name']} ({sw['product']})")
                 for btn in sw["buttons"]:
                     doing = ", ".join(b["name"] or b["id"] for b in btn["behaviors"]) or "nothing names it"
                     print(f"  button {btn['control']}: {doing}")
+                    for part in actions.get(btn["id"], []):
+                        print(f"    {part['label']}: {part['does']}")
         elif args.action == "identify":
             light = bridge.identify(args.target)
             print(f"{light['name']} is blinking")
