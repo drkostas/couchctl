@@ -1,6 +1,6 @@
 ---
 name: couchctl
-description: Take control of the Samsung Tizen televisions, Android TV projectors or boxes, and Philips Hue lights on a home network with couchctl. Use when asked to pair a Hue bridge or switch, dim or color its lights, rooms and scenes, or to find the screens and their app ids, pair a Samsung set, read or switch power, open apps, press remote keys, send a remote's app buttons to different apps, run the button watcher on an always-on host, install an ad-blocking YouTube client on a TV, or diagnose a screen that reads the wrong state, ignores wake-on-LAN or stops answering adb.
+description: Control Samsung Tizen televisions, Android TV projectors and boxes, and Philips Hue lights on a home network with couchctl. Use to pair a Hue bridge, a switch or a Samsung set, dim or color lights, rooms and scenes, find screens and app ids, read or switch power, open apps, press remote keys, redirect a remote's app buttons, install an ad-blocking YouTube client, or diagnose a screen that reads the wrong state or ignores wake-on-LAN.
 ---
 
 # couchctl
