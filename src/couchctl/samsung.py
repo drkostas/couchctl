@@ -15,6 +15,7 @@ import base64
 import json
 import socket
 import ssl
+import time
 import urllib.request
 
 from . import tokens as token_store
@@ -270,15 +271,84 @@ def send_text(dev: Device, token_file, text: str, *, submit: bool = False) -> Se
     return _send(dev, token_file, payloads, "text sent and submitted" if submit else "text sent")
 
 
-def paired_and_accepted(dev: Device, token_file) -> bool | None:
-    """True when the held token still opens the remote channel, False when it does not, None when the set is off."""
+def pairing(dev: Device, token_file, *, attempts: int = 2, pause: float = 3.0,
+            sleep=time.sleep) -> tuple[str, str]:
+    """Ask the set one time whether the held token still opens its remote channel, and say what it answered.
+
+    No key is sent. Returns `(state, why)`, where `why` is one plain sentence for the person who asked, and `state` is
+
+    - `"accepted"`: the channel opened with the held token.
+    - `"renewed"`: the set no longer accepted the held token, asked on its own screen, somebody allowed it, and the
+      token it handed back is now saved. The new token is kept because the channel opened, and a check that
+      discarded it would call the pairing good while the file still held the old one.
+    - `"refused"`: the set answered that it no longer accepts the held token (`ms.channel.unauthorized`), or asked on
+      its screen and nobody answered (`ms.channel.timeOut`). The held token is left in place. Only `pair(again=True)`
+      forgets it, because this answer can be wrong (a prompt nobody was there to see) and a token thrown away on a guess
+      cannot be got back.
+    - `"unpaired"`: no token is held for this device.
+    - `"not_needed"`: no token is held, and the set says it needs none.
+    - `"off"`: nothing answered on the set's API port, so nothing was asked.
+    - `"unknown"`: the set answers on its API port but the remote channel gave no answer about the token (the
+      connection failed, or the set said something else). Nothing is known about the token then, and it is not a
+      refusal.
+
+    A set that has only just come on can take a few seconds to open its remote channel, so a connection that fails
+    quickly is tried again, `attempts` times in all, `pause` seconds apart. A wait that ran out is not tried again,
+    because a set that was silent for that long will not answer sooner the second time.
+
+    When the held token is not accepted the set shows its "allow this device?" prompt for the length of this call, so
+    ask while somebody who can answer it is at the set.
+    """
     token = token_store.read(token_file, dev.name)
     if not token:
-        return False
+        said = info(dev) if reachable(dev.host, dev.api_port) else {}
+        if said and said.get("TokenAuthSupport") != "true":
+            return "not_needed", f"{dev.name} needs no pairing"
+        return "unpaired", (f"no pairing is held for {dev.name}: run `couchctl pair {dev.name}` once and allow the "
+                            f"prompt on the television")
     if not reachable(dev.host, dev.api_port):
+        return "off", f"{dev.name} is not answering, so its pairing was not checked"
+    failure = "no attempt was made"
+    for attempt in range(max(1, attempts)):
+        try:
+            greeting, fresh = asyncio.run(_talk(dev, token, None))
+        except (TimeoutError, asyncio.TimeoutError) as e:
+            return "unknown", (f"the pairing of {dev.name} could not be told, because its remote channel gave no answer "
+                               f"({type(e).__name__})")
+        except Exception as e:  # noqa: BLE001
+            failure = f"{type(e).__name__}: {str(e)[:100]}"
+            if attempt + 1 < attempts:
+                sleep(pause)
+            continue
+        event = greeting.get("event")
+        if event == "ms.channel.connect":
+            if fresh and fresh != token:
+                token_store.write(token_file, dev.name, fresh)
+                return "renewed", (f"the saved pairing of {dev.name} was no longer accepted. The set asked on its screen, "
+                                   f"somebody allowed it, and the new pairing is saved")
+            return "accepted", f"the saved pairing of {dev.name} is accepted"
+        if event == "ms.channel.unauthorized":
+            return "refused", (f"{dev.name} refused the saved pairing, so it cannot be switched off from here: run "
+                               f"`couchctl pair {dev.name} --again` with someone at the set")
+        if event == "ms.channel.timeOut":
+            return "refused", (f"{dev.name} no longer accepts the saved pairing, so it cannot be switched off from here. "
+                               f"It asked on its screen whether to allow this remote and nobody answered within "
+                               f"{PROMPT_SECONDS:.0f} seconds: run `couchctl pair {dev.name} --again` with someone at the set")
+        return "unknown", (f"the pairing of {dev.name} could not be told, because its remote channel answered "
+                           f"{event!r} and not a pairing answer")
+    return "unknown", f"the pairing of {dev.name} could not be told, because the remote channel failed ({failure})"
+
+
+def paired_and_accepted(dev: Device, token_file) -> bool | None:
+    """True when the held token opens the remote channel, False when it does not, None when that could not be told.
+
+    None is a set that is not answering, and also a set that answers but whose remote channel gave no answer about the
+    token. Earlier a failed connection read as False, which is the same answer as a refusal, and a caller that
+    answers a refusal by forgetting the token and asking again threw away a good token on a dropped connection.
+    `pairing` says which of the cases it was."""
+    state, _ = pairing(dev, token_file, attempts=1)
+    if state in ("accepted", "renewed"):
+        return True
+    if state in ("off", "unknown"):
         return None
-    try:
-        greeting, _ = asyncio.run(_talk(dev, token, None))
-    except Exception:  # noqa: BLE001
-        return False
-    return greeting.get("event") == "ms.channel.connect"
+    return False

@@ -305,3 +305,182 @@ def test_wake_packet():
 def test_power_on_without_a_mac_is_refused(tv):
     outcome, _ = power.power_on(tv.device())
     assert outcome == "refused"
+
+
+# ---- pairing(): the check that the way back (a power key) will be accepted, asked while somebody may be at the set ----
+
+STALE = "a-token-the-set-forgot"
+
+
+def test_pairing_accepted_sends_no_key_and_keeps_the_token(tv, token_file):
+    samsung.pair(tv.device(), token_file)
+    state, why = samsung.pairing(tv.device(), token_file)
+    assert state == "accepted" and "is accepted" in why
+    assert tv.keys == [] and tokens.read(token_file, "tv") == "tok-123456"
+
+
+def test_pairing_refused_when_the_set_no_longer_accepts_the_token(token_file):
+    """The planted fault: a set that refuses the held token. The answer is refused, the token is left where it is (only
+    pair --again forgets one, because a refusal can be wrong), and no key goes out."""
+    refusing = FakeTV(allow=False)
+    try:
+        tokens.write(token_file, "tv", STALE)
+        state, why = samsung.pairing(refusing.device(), token_file)
+        assert state == "refused" and "pair tv --again" in why
+        assert tokens.read(token_file, "tv") == STALE
+        assert refusing.keys == []
+    finally:
+        refusing.close()
+
+
+def test_pairing_refused_when_the_prompt_is_not_answered(token_file, monkeypatch):
+    monkeypatch.setattr(samsung, "PROMPT_SECONDS", 0.5)
+    asking = FakeTV(unanswered_after=0.5)
+    try:
+        tokens.write(token_file, "tv", STALE)
+        state, why = samsung.pairing(asking.device(), token_file)
+        assert state == "refused" and "nobody answered" in why
+        assert tokens.read(token_file, "tv") == STALE and asking.keys == []
+    finally:
+        asking.close()
+
+
+def test_a_prompt_allowed_during_the_check_saves_the_new_token(tv, token_file):
+    """A set that does not accept the held token asks on its screen, and when somebody allows it the channel opens and
+    the set hands back a new token. The check keeps it. Discarding it left the file holding the old token while the
+    answer said the pairing was good, and the prompt came back at the next switch-off."""
+    tokens.write(token_file, "tv", STALE)
+    state, why = samsung.pairing(tv.device(), token_file)
+    assert state == "renewed" and "new pairing is saved" in why
+    assert tokens.read(token_file, "tv") == "tok-123456"
+    assert samsung.pairing(tv.device(), token_file)[0] == "accepted"
+
+
+def test_pairing_without_a_token(tv, token_file):
+    assert samsung.pairing(tv.device(), token_file)[0] == "unpaired"
+    open_set = FakeTV(token_auth=False)
+    try:
+        assert samsung.pairing(open_set.device(), token_file)[0] == "not_needed"
+    finally:
+        open_set.close()
+
+
+def test_pairing_of_a_set_that_is_not_answering_is_off_and_asks_nothing(token_file):
+    away = Device(name="tv", kind="samsung", host="127.0.0.1", api_port=9)
+    tokens.write(token_file, "tv", STALE)
+    assert samsung.pairing(away, token_file)[0] == "off"
+
+
+def test_a_remote_channel_that_fails_is_unknown_and_not_a_refusal(tv, token_file):
+    """The API port answers and the remote channel does not (a set that has just come on, a dropped connection). That
+    says nothing about the token, so it is not a refusal, the token stays, and the connection is tried once more."""
+    shut = Device(name="tv", kind="samsung", host="127.0.0.1", api_port=tv.api_port, remote_scheme="ws", remote_port=9)
+    tokens.write(token_file, "tv", STALE)
+    pauses = []
+    state, why = samsung.pairing(shut, token_file, attempts=2, pause=3.0, sleep=pauses.append)
+    assert state == "unknown" and "could not be told" in why
+    assert pauses == [3.0]
+    assert tokens.read(token_file, "tv") == STALE
+
+
+def test_a_remote_channel_that_opens_on_the_second_try_is_read(tv, token_file, monkeypatch):
+    samsung.pair(tv.device(), token_file)
+    real, calls = samsung._talk, []
+
+    async def flaky(dev, token, payloads=None, timeout=None, pace=0.2):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionRefusedError("the channel is not up yet")
+        return await real(dev, token, payloads, timeout, pace)
+
+    monkeypatch.setattr(samsung, "_talk", flaky)
+    assert samsung.pairing(tv.device(), token_file, sleep=lambda s: None)[0] == "accepted"
+    assert len(calls) == 2
+
+
+def test_a_wait_that_ran_out_is_not_asked_again(tv, token_file, monkeypatch):
+    tokens.write(token_file, "tv", STALE)
+    calls = []
+
+    async def silent(dev, token, payloads=None, timeout=None, pace=0.2):
+        calls.append(1)
+        raise TimeoutError()
+
+    monkeypatch.setattr(samsung, "_talk", silent)
+    state, _ = samsung.pairing(tv.device(), token_file, sleep=lambda s: None)
+    assert state == "unknown" and len(calls) == 1
+
+
+def test_paired_and_accepted_keeps_its_answers_and_no_longer_calls_a_failed_connection_a_refusal(tv, token_file):
+    samsung.pair(tv.device(), token_file)
+    assert samsung.paired_and_accepted(tv.device(), token_file) is True
+    refusing = FakeTV(allow=False, issue_token="a-different-token")
+    try:
+        assert samsung.paired_and_accepted(refusing.device(), token_file) is False        # held token, set refuses it
+    finally:
+        refusing.close()
+    shut =Device(name="tv", kind="samsung", host="127.0.0.1", api_port=tv.api_port, remote_scheme="ws", remote_port=9)
+    assert samsung.paired_and_accepted(shut, token_file) is None                          # was False, read as a refusal
+    away = Device(name="tv", kind="samsung", host="127.0.0.1", api_port=9)
+    assert samsung.paired_and_accepted(away, token_file) is None
+
+
+def _config(tmp_path, tv):
+    conf = tmp_path / "couchctl.toml"
+    conf.write_text(f'token_file = "{tmp_path / "tokens.json"}"\n'
+                    f'[devices.tv]\nkind = "samsung"\nhost = "127.0.0.1"\nmac = "AA:BB:CC:DD:EE:FF"\n'
+                    f'api_port = {tv.api_port}\nremote_scheme = "ws"\nremote_port = {tv.remote_port}\n')
+    return conf
+
+
+def test_cli_on_says_whether_the_saved_pairing_is_accepted(tv, tmp_path, monkeypatch, capsys):
+    from couchctl.cli import main
+
+    conf = _config(tmp_path, tv)
+    monkeypatch.setattr(power, "power_on", lambda dev, **kw: ("success", "tv is on, after 2 s"))
+    tokens.write(tmp_path / "tokens.json", "tv", STALE)
+    assert main(["--config", str(conf), "on", "tv"]) == 0           # the wake worked, so the exit code says so
+    out = capsys.readouterr().out
+    assert "success: tv is on" in out and "pairing renewed" in out
+    assert tokens.read(tmp_path / "tokens.json", "tv") == "tok-123456"
+    assert main(["--config", str(conf), "on", "tv"]) == 0
+    assert "pairing accepted" in capsys.readouterr().out
+    assert main(["--config", str(conf), "on", "tv", "--no-pairing-check"]) == 0
+    assert "pairing" not in capsys.readouterr().out
+
+
+def test_cli_on_names_a_refused_pairing_when_the_wake_worked(tmp_path, monkeypatch, capsys):
+    from couchctl.cli import main
+
+    refusing = FakeTV(allow=False)
+    try:
+        conf = _config(tmp_path, refusing)
+        monkeypatch.setattr(power, "power_on", lambda dev, **kw: ("success", "tv is on, after 2 s"))
+        tokens.write(tmp_path / "tokens.json", "tv", STALE)
+        assert main(["--config", str(conf), "on", "tv"]) == 0
+        out = capsys.readouterr().out
+        assert "pairing refused" in out and "pair tv --again" in out
+    finally:
+        refusing.close()
+
+
+def test_cli_on_does_not_ask_when_the_set_did_not_come_on(tv, tmp_path, monkeypatch, capsys):
+    from couchctl.cli import main
+
+    conf = _config(tmp_path, tv)
+    monkeypatch.setattr(power, "power_on", lambda dev, **kw: ("unknown", "no answer yet"))
+    assert main(["--config", str(conf), "on", "tv"]) == 1
+    assert "pairing" not in capsys.readouterr().out and tv.tokens_seen == []
+
+
+def test_cli_pair_check_exit_codes(tv, tmp_path, capsys):
+    from couchctl.cli import main
+
+    conf = _config(tmp_path, tv)
+    assert main(["--config", str(conf), "pair", "tv", "--check"]) == 1                    # nothing held
+    assert "unpaired" in capsys.readouterr().out
+    assert main(["--config", str(conf), "pair", "tv"]) == 0
+    capsys.readouterr()
+    assert main(["--config", str(conf), "pair", "tv", "--check"]) == 0
+    assert "accepted" in capsys.readouterr().out
+    assert tv.keys == []

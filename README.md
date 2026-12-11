@@ -43,7 +43,8 @@ couchctl state                    # on, off or unknown, for every device
 couchctl state --host 192.0.2.10 --via 192.0.2.1:80 --json   # one set by address, no config file
 couchctl pair living-room         # once per Samsung set, then choose Allow on the TV
 couchctl off living-room
-couchctl on living-room           # wake-on-LAN
+couchctl on living-room           # wake-on-LAN, then one check that the saved pairing is still accepted
+couchctl pair living-room --check # that check on its own: no key sent
 couchctl launch living-room 3201606009684
 couchctl key living-room KEY_HOME
 couchctl text living-room "jazz radio" --enter   # type into the open field, then submit
