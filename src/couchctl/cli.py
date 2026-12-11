@@ -105,6 +105,9 @@ def cmd_receivers(cfg, args) -> int:
 
 def cmd_pair(cfg, args) -> int:
     dev = cfg.device(args.device)
+    if args.check and dev.kind != "samsung":
+        print(f"--check asks a samsung set about its saved pairing; {dev.name} is a {dev.kind} device", file=sys.stderr)
+        return 2
     if dev.kind == "hue":
         if args.again:
             token_store.forget(cfg.token_file, dev.name)
@@ -122,6 +125,12 @@ def cmd_pair(cfg, args) -> int:
     if dev.kind != "samsung":
         print(f"{dev.name} is an androidtv device; allow the adb prompt on its screen instead", file=sys.stderr)
         return 2
+    if args.check:
+        print(f"Asking {dev.name} about its saved pairing. If it no longer accepts it, the set asks on its screen, "
+              f"so choose Allow there.", flush=True)
+        state, why = samsung.pairing(dev, cfg.token_file)
+        print(f"{state}: {why}")
+        return {"accepted": 0, "renewed": 0, "not_needed": 0, "off": 2, "unknown": 2}.get(state, 1)
     print(f"Connecting to {dev.name}. Choose Allow on the television when it asks.", flush=True)
     outcome, why = samsung.pair(dev, cfg.token_file, again=args.again)
     print(f"{outcome}: {why}")
@@ -129,8 +138,15 @@ def cmd_pair(cfg, args) -> int:
 
 
 def cmd_on(cfg, args) -> int:
-    outcome, why = power.power_on(cfg.device(args.device))
-    print(f"{outcome}: {why}")
+    dev = cfg.device(args.device)
+    outcome, why = power.power_on(dev)
+    print(f"{outcome}: {why}", flush=True)
+    if outcome == "success" and dev.kind == "samsung" and not args.no_pairing_check:
+        # The way in (a wake packet) needs no permission from the set, and the way back (a power key) needs the
+        # saved pairing, so a dead pairing is found only at switch-off unless it is asked about now. The set shows its
+        # prompt for this question while whoever asked for the wake may still be in the room.
+        state, said = samsung.pairing(dev, cfg.token_file)
+        print(f"pairing {state}: {said}")
     return 0 if outcome == "success" else 1
 
 
@@ -370,12 +386,21 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("pair", help="get a remote-control token from a samsung set, or a key from a hue bridge")
     s.add_argument("device")
-    s.add_argument("--again", action="store_true", help="forget the held token first")
+    how = s.add_mutually_exclusive_group()
+    how.add_argument("--again", action="store_true", help="forget the held token first")
+    how.add_argument("--check", action="store_true",
+                     help="samsung only: ask the set whether the held token is still accepted, and send no key. "
+                          "Exits 0 when it is, 1 when it is not, 2 when that could not be told")
     s.set_defaults(fn=cmd_pair)
 
     for name, fn, text in (("on", cmd_on, "wake a device by wake-on-LAN"), ("off", cmd_off, "switch a device off")):
         s = sub.add_parser(name, help=text)
         s.add_argument("device")
+        if name == "on":
+            s.add_argument("--no-pairing-check", action="store_true",
+                           help="samsung only: do not ask the set about its saved pairing once it is on (the check "
+                                "makes a set that no longer accepts it show its allow prompt, and waits up to "
+                                "about 40 seconds for it)")
         s.set_defaults(fn=fn)
 
     s = sub.add_parser("key", help="press a remote key (KEY_HOME on samsung, KEYCODE_HOME on androidtv)")

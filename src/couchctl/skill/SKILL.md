@@ -63,6 +63,7 @@ Android TV. Enable developer options (press Build seven times under the device i
 ```bash
 couchctl pair tv-a            # the set must be on
 couchctl pair tv-a --again    # forget the held token and ask again
+couchctl pair tv-a --check    # is the held token still accepted? sends no key. Exit 0 yes, 1 no, 2 could not be told
 ```
 
 The set shows a prompt asking whether to allow a client named couchctl. It appears only while something is connecting, so run the command first and then have the person in the room choose Allow. couchctl waits up to 40 seconds. The token goes into the token file with mode 600. It authorises everything a remote can do, so never print it or copy it into a log.
@@ -70,6 +71,8 @@ The set shows a prompt asking whether to allow a client named couchctl. It appea
 Outcomes are `success: paired`, `success: already paired`, or `refused` (the prompt was declined or timed out). A set that reports `TokenAuthSupport` other than `"true"` needs no token.
 
 Proof is `couchctl key tv-a KEY_HOME` printing `KEY_HOME sent` and the home screen appearing. Holding a token is not proof. A factory reset or a revoked permission leaves the old string in the file, and the set then answers `the television refused the token`.
+
+`couchctl pair tv-a --check` finds that out without sending a key. It opens the remote channel once with the held token and says `accepted`, `renewed` (the set asked, somebody allowed it, and the new token is saved), `refused`, `unpaired`, `off` (the set is not answering) or `unknown` (the set answers but its remote channel gave no answer about the token, which says nothing about the token). A set that does not accept the held token shows its allow prompt for the length of the check, so run it while somebody is at the set. `couchctl on` runs the same check once the set has come on, because waking needs no permission from the set and switching off does, and a pairing that has died would otherwise be found only when somebody tries to switch the set off. `couchctl on --no-pairing-check` skips it.
 
 ## Step 4, everyday control
 
@@ -208,7 +211,7 @@ Android TV projectors and boxes. State means "adb answers", which couchctl tests
 | Projector never wakes from `couchctl on` | It wakes only over Bluetooth | Its adb port stays closed for hours while other screens answer | Remove its `mac`. Wake it with its own remote |
 | `couchctl off` prints refused | The screen is not answering, so it is already off | `couchctl state` | Nothing to do. Do not force a power key |
 | `not paired: run couchctl pair` | The set requires a token and none is held | `couchctl info` shows `TokenAuthSupport` | `couchctl pair <device>` with someone at the set |
-| `the television refused the token` | Factory reset or revoked permission | Same message on `couchctl key <device> KEY_HOME` | `couchctl pair <device> --again` |
+| `the television refused the token` | Factory reset or revoked permission | `couchctl pair <device> --check` says `refused` (it sends no key) | `couchctl pair <device> --again` with someone at the set |
 | Pair returns refused with nobody seeing a prompt | Nobody chose Allow within 40 seconds, or the set was off | The set is on and in front of a person | Run pair again while someone watches the screen |
 | A Samsung set never answers port 8001 while on | It is on a guest or isolated Wi-Fi, or its IP remote setting is off | Scan the subnet for port 8001, check the set's network page | Join the main network, enable the network remote setting (its name varies by model year) |
 | sdb refused although developer mode is on | Developer mode not yet applied, or Host PC IP is wrong | `couchctl info` shows `developerMode` and `developerIP` | Correct Host PC IP, then unplug the set. Treat `developerIP` as a lead, since it can keep showing an old value after the fix |
