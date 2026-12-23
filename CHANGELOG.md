@@ -1,5 +1,7 @@
 # Changelog
 
+<!-- towncrier release notes start -->
+
 ## Unreleased
 
 - `couchctl on` asks a Samsung set about its saved pairing once the set has come on, and prints one more line, `pairing accepted`, `pairing renewed`, `pairing refused`, `pairing unpaired`, `pairing unknown` or `pairing off`, with a sentence that says what to do. Waking a set needs no permission from it and switching it off does, so a pairing that has died used to be found only when somebody tried to switch the set off, and then the set's allow prompt appeared with nobody there to answer it. The check sends no key and shows the prompt while whoever asked for the wake may still be in the room. When the pairing is dead the check waits up to about 40 seconds for that prompt. `couchctl on --no-pairing-check` skips it. The exit code still says only whether the set came on. This changes the default output of `couchctl on`.
